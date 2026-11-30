@@ -114,12 +114,16 @@ func fakeDiscogs(t *testing.T) (*httptest.Server, *int, *string) {
 			// A private personal field next to the sort field; only the
 			// latter may ever be kept.
 			io.WriteString(w, `{"fields":[{"id":5,"name":"Owner","type":"dropdown","public":false,"options":["Yuri"]},
-				{"id":7,"name":"Sort As","type":"textarea","public":false,"lines":1}]}`)
+				{"id":7,"name":"Sort As","type":"textarea","public":false,"lines":1},
+				{"id":8,"name":"Apple Music","type":"textarea","public":false,"lines":1}]}`)
 		case r.URL.Path == "/users/owner/collection/folders/0/releases":
 			if r.URL.Query().Get("page") == "1" {
+				// Please Please Me has its Apple Music album given by hand
+				// (a song link: the album is the number in the path).
+				ppm := rel(11, 101, 1001, "The Beatles", "Please Please Me", 2012, "2024-01-02T10:00:00-08:00")
+				ppm = ppm[:len(ppm)-1] + `,"notes":[{"field_id":8,"value":"https://music.apple.com/ca/album/please-please-me/77777?i=88888"}]}`
 				fmt.Fprintf(w, `{"pagination":{"page":1,"pages":2,"items":3},"releases":[%s,%s]}`,
-					rel(10, 100, 1000, "The Beatles", "Abbey Road", 2019, "2025-01-02T10:00:00-08:00"),
-					rel(11, 101, 1001, "The Beatles", "Please Please Me", 2012, "2024-01-02T10:00:00-08:00"))
+					rel(10, 100, 1000, "The Beatles", "Abbey Road", 2019, "2025-01-02T10:00:00-08:00"), ppm)
 			} else {
 				mc := rel(12, 102, 0, "Bee Gees", "Main Course", 1975, "2023-01-02T10:00:00-08:00")
 				mc = mc[:len(mc)-1] + `,"notes":[{"field_id":5,"value":"Yuri"},{"field_id":7,"value":" Course, Main "}]}`
@@ -234,14 +238,14 @@ func TestSyncAndPages(t *testing.T) {
 		t.Errorf("CSP: %q", csp)
 	}
 
-	w = get(t, h, "/release/100/the-beatles-abbey-road", "Accept-Language", "ru")
+	w = get(t, h, "/release/10/the-beatles-abbey-road", "Accept-Language", "ru")
 	body = w.Body.String()
 	for _, want := range []string{"Come Together", "Side One", "1969", "September 27, 2019", "Remix by Giles Martin.", "https://www.discogs.com/release/10", "<html"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("release page lacks %q", want)
 		}
 	}
-	w = get(t, h, "/release/100?part=1")
+	w = get(t, h, "/release/100?part=1") // the page script asks by instance
 	if b := w.Body.String(); strings.Contains(b, "<html") || !strings.Contains(b, "<article") {
 		t.Errorf("part=1 should be the article only:\n%s", b)
 	}
@@ -276,7 +280,7 @@ func TestEnglishOnly(t *testing.T) {
 	if w := get(t, h, "/lang/ru?back=/"); w.Code != 404 {
 		t.Errorf("/lang/ru: %d, want 404", w.Code)
 	}
-	for _, path := range []string{"/", "/release/100/the-beatles-abbey-road"} {
+	for _, path := range []string{"/", "/release/10/the-beatles-abbey-road"} {
 		w := get(t, h, path, "Accept-Language", "ru")
 		b := w.Body.String()
 		if !strings.Contains(b, `<html lang="en">`) || strings.Contains(b, "/lang/") || strings.ContainsAny(b, "абвгдеёжзийклмнопрстуфхцчшщыэюя") {
@@ -380,10 +384,10 @@ func TestLinkPreviews(t *testing.T) {
 	}
 	// A record's page: its own title, address and English description. The
 	// test covers are not real JPEGs, so the card stays as the image.
-	b = get(t, h, "/release/100/the-beatles-abbey-road", "Accept-Language", "ru").Body.String()
+	b = get(t, h, "/release/10/the-beatles-abbey-road", "Accept-Language", "ru").Body.String()
 	for _, want := range []string{
 		`<meta property="og:title" content="The Beatles – Abbey Road">`,
-		`<meta property="og:url" content="http://example.com/release/100/the-beatles-abbey-road">`,
+		`<meta property="og:url" content="http://example.com/release/10/the-beatles-abbey-road">`,
 		`<meta property="og:description" content="1969 · 1 × Vinyl, LP, Album · From Record Owner&#39;s record collection">`,
 	} {
 		if !strings.Contains(b, want) {
@@ -410,7 +414,7 @@ func TestCoverSize(t *testing.T) {
 	if w, h, ok := a.coverSize(10); !ok || w != 3 || h != 2 {
 		t.Errorf("coverSize = %d×%d %v", w, h, ok)
 	}
-	b := get(t, a.routes(), "/release/100").Body.String()
+	b := get(t, a.routes(), "/release/10/the-beatles-abbey-road").Body.String()
 	for _, want := range []string{`og:image:type" content="image/jpeg"`, `og:image:width" content="3"`, `twitter:card" content="summary"`, `/cover/10.jpg?v=`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("release with a real cover lacks %s", want)
@@ -523,7 +527,7 @@ func TestSearchEngines(t *testing.T) {
 		t.Errorf("robots.txt:\n%s", b)
 	}
 	w = get(t, h, "/sitemap.xml")
-	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, "<loc>http://example.com/release/100/the-beatles-abbey-road</loc>") || strings.Count(b, "<loc>") != 4 {
+	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, "<loc>http://example.com/release/10/the-beatles-abbey-road</loc>") || strings.Count(b, "<loc>") != 4 {
 		t.Errorf("sitemap %d:\n%s", w.Code, b)
 	}
 	w = get(t, h, "/")

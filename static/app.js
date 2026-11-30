@@ -20,6 +20,12 @@
   const stage = $("#stage");
   const toolbar = $("#toolbar");
   const dialog = $("#overlay");
+  // The pile in the middle, said to screen readers when it changes (the
+  // row itself is not a live region: it is rebuilt far too often).
+  const status = $("#status");
+  const announce = (text) => {
+    if (status && status.textContent !== text) status.textContent = text;
+  };
 
   // ---- debug: ?debug=wheel ----
   // A panel in the corner lists every wheel event (time since the previous
@@ -367,7 +373,15 @@
   // 91–130 ms per label on the main thread, and every long frame of the row
   // coincided with one; so it runs at 1× (a quarter of the pixels), only
   // while the row stands still (lidPump), and is remembered in the browser.
-  const GEO_KEY = "lidgeo1:";
+  // Keyed by the build (app.js?v=), so a new font or a changed rule never
+  // reuses geometry measured with the old one; older keys are dropped.
+  const GEO_KEY = "lidgeo:" + (new URL(appSrc, location.href).searchParams.get("v") || "dev") + ":";
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("lidgeo") && !k.startsWith(GEO_KEY)) localStorage.removeItem(k);
+    }
+  } catch (e) {}
   function lidGeometry(label) {
     if (lidCache.has(label)) return lidCache.get(label);
     try {
@@ -804,13 +818,35 @@
     lidPumping = false;
   }
 
+  // Finished lids are kept across renders (a search re-renders the row on
+  // every pause in typing), keyed by label and cover, so the same lid is
+  // never drawn twice. Each is a 600×600 canvas (1.4 MB); at most LID_KEEP
+  // are kept besides those on screen, and an evicted one gives its memory
+  // back at once (width 0): iOS Safari caps the canvas memory of a page and
+  // frees unreferenced canvases late (WebKit bug 195325).
+  const LID_KEEP = 48;
+  const lidDrawn = new Map();
+  function lidCanvas(g, cover) {
+    const key = lidText(g) + "|" + (g.items[0] ? g.items[0].c : "") + "|" + (cover.blur ? 1 : 0);
+    let cv = lidDrawn.get(key);
+    if (cv) lidDrawn.delete(key); // to the end: most recently used
+    else cv = drawLid(g, cover);
+    lidDrawn.set(key, cv);
+    for (const [k, old] of lidDrawn) {
+      if (lidDrawn.size <= LID_KEEP) break;
+      if (old.isConnected || old === cv) continue;
+      old.width = old.height = 0;
+      lidDrawn.delete(k);
+    }
+    return cv;
+  }
   function makeLid(i) {
     const lid = slots[i] && slots[i].firstChild.querySelector(".lid");
     if (!lid || lid.dataset.built) return;
     lid.dataset.built = "1";
     const g = gs[i];
     const t = performance.now();
-    lid.replaceChildren(drawLid(g, lidCover(g)));
+    lid.replaceChildren(lidCanvas(g, lidCover(g)));
     if (DEBUG) {
       const cov = lidCover(g);
       dlog(["lb", Math.round(t - dbg.t0), g.key, Math.round((performance.now() - t) * 10) / 10, cov.img ? "img" : "noimg", cov.blur ? "blur" : "noblur", cov.img ? cov.img.naturalWidth + "x" + cov.img.naturalHeight : ""], "lid " + g.key + ": " + Math.round(performance.now() - t) + " ms" + (cov.blur ? "" : " NO BLUR"));
@@ -878,6 +914,7 @@
 
     gs.forEach((g, i) => {
       const s = el("div", "slot");
+      s.setAttribute("role", "group"); // a named group: ARIA forbids a name on a plain div
       s.dataset.key = g.key;
       const pile = el("div", "pile");
       const front = el("div", "rec");
@@ -997,6 +1034,7 @@
       label.append(el("span", "slot-count", plural(n)));
       s.setAttribute("aria-label", g.label + ", " + plural(n));
     }
+    if (i === center) announce(s.getAttribute("aria-label"));
   }
 
   // The records already flipped lie in front of the pile, under the front
@@ -1229,6 +1267,7 @@
     prevBtn.disabled = center === 0;
     nextBtn.disabled = center === slots.length - 1;
     [...strip.children].forEach((b, i) => b.setAttribute("aria-current", i === center ? "true" : "false"));
+    announce(slots[center].getAttribute("aria-label"));
     syncURL();
   }
 
@@ -1297,7 +1336,9 @@
   // px. On that recording this gives exactly one step per swipe (10/10 slow,
   // 10/10 fast, 10/10 up, 5+5 mixed, 10/10 sideways), each at the start of
   // the swipe.
-  const NATURAL = /Mac|iPhone|iPad|iPod/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "");
+  // navigator.platform is deprecated but still the only one Safari has
+  // (no userAgentData); the user agent string is the last resort.
+  const NATURAL = /Mac|iPhone|iPad|iPod/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
   //
   // Right after a press the page is busy starting its animation, and Safari
   // then holds the trackpad events for 30–60 ms and hands them over as one
@@ -1500,7 +1541,10 @@
     if (e.target === dialog) closeCard(); // a click on the backdrop
   });
   dialog.addEventListener("cancel", (e) => {
-    e.preventDefault(); // Esc: close with the animation
+    // Esc: close with the animation. Chrome makes a repeated Esc without a
+    // click in between uncancelable (close watchers): then it simply closes.
+    if (!e.cancelable) return;
+    e.preventDefault();
     closeCard();
   });
   dialog.addEventListener("close", () => {

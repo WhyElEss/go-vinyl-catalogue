@@ -339,7 +339,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .discogs-link .icon { width: 16px; height: 16px; flex: none; fill: currentColor; stroke: none; } /* filled logos: the global svg rule strokes line icons */
 .discogs-link a:hover { text-decoration: underline; }
 
-.foot { text-align: center; padding: 14px 16px 18px; font-size: 12px; color: var(--muted); }
+/* Read by screen readers, not shown. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.foot { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; row-gap: 2px; text-align: center; padding: 14px 16px 18px; font-size: 12px; color: var(--muted); }
+.foot a { color: inherit; }
+.data-credit { margin: 6px 0 0; font-size: 12px; }
+.data-credit a { color: var(--muted); }
 
 /* First-visit hint (app.js, showHint): a see-through finger on phones, a
    key card on computers, a line of text; the row nudges and the middle lid

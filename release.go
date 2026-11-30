@@ -3,6 +3,7 @@ package main
 import (
 	"image/jpeg"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -44,32 +45,55 @@ func slug(s string) string {
 	return strings.Trim(slugJunk.ReplaceAllString(strings.ToLower(s), "-"), "-")
 }
 
+// releasePath is a record's own address. It is keyed by the Discogs release
+// id, which a record keeps when it is removed from the collection and added
+// back; the collection instance (the old key, until 2026-11-30) changes then,
+// and every shared link broke. Old instance addresses redirect here.
 func releasePath(r *Release) string {
-	p := "/release/" + strconv.FormatInt(r.Instance, 10)
+	p := "/release/" + strconv.FormatInt(r.ID, 10)
 	if s := slug(r.artistLine() + " " + r.Title); s != "" {
 		p += "/" + s
 	}
 	return p
 }
 
+// findRelease is the record at /release/{key}: key is a Discogs release id,
+// or (old addresses, and the page script's overlay requests) a collection
+// instance. A release owned twice shows its first copy.
+func findRelease(d *Data, key int64) *Release {
+	for i := range d.Releases {
+		if d.Releases[i].ID == key {
+			return &d.Releases[i]
+		}
+	}
+	for i := range d.Releases {
+		if d.Releases[i].Instance == key {
+			return &d.Releases[i]
+		}
+	}
+	return nil
+}
+
 // handleRelease shows one record. With ?part=1 it answers only the inner
-// article, which the page script puts into its overlay.
+// article, which the page script puts into its overlay. A full page under
+// any other address than releasePath (an old instance address, a changed
+// title) is redirected there, so each record has one address.
 func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
-	inst, err := strconv.ParseInt(r.PathValue("instance"), 10, 64)
+	key, err := strconv.ParseInt(r.PathValue("instance"), 10, 64)
 	var v releaseView
 	found := false
 	if err == nil {
 		a.store.view(func(d *Data) {
-			for i := range d.Releases {
-				rel := &d.Releases[i]
-				if rel.Instance != inst {
-					continue
-				}
+			if rel := findRelease(d, key); rel != nil {
 				found = true
 				v = a.makeReleaseView(d, rel)
-				return
 			}
 		})
+	}
+	part := r.URL.Query().Get("part") == "1"
+	if found && !part && r.URL.Path != v.Path {
+		http.Redirect(w, r, (&url.URL{Path: v.Path}).EscapedPath(), http.StatusMovedPermanently)
+		return
 	}
 	b := a.base(r)
 	if !found {
@@ -79,6 +103,8 @@ func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
 	b.Title = v.Artist + " – " + v.Title
 	b.OGTitle = b.Title
 	b.OGURL = b.Origin + v.Path
+	b.Canonical = b.OGURL
+	b.DataURL = v.DiscogsURL
 	// "1985 · 1 × Vinyl, LP, Album · From Yuri Stanislavski's record collection"
 	var desc []string
 	if y := v.OriginalYear; y > 0 {
@@ -99,7 +125,9 @@ func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p := releasePage{base: b, R: v}
-	if r.URL.Query().Get("part") == "1" {
+	if part {
+		// A fragment for the overlay, not a page to index.
+		w.Header().Set("X-Robots-Tag", "noindex")
 		a.render(w, http.StatusOK, "release", "release_body", p)
 		return
 	}

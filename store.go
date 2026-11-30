@@ -75,6 +75,9 @@ type Release struct {
 	// SortAs is the owner's "Sort as" collection field: what to sort by
 	// instead of the title. Empty for almost every record.
 	SortAs string `json:"sort_as,omitempty"`
+	// AppleAlbum is the Apple Music album the owner gave by hand in the
+	// "Apple Music" collection field (0: none, the search decides).
+	AppleAlbum int64 `json:"apple_album,omitempty"`
 }
 
 type Owner struct {
@@ -110,6 +113,12 @@ func openStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{path: filepath.Join(dir, "catalogue.json")}
+	// Temporary files of a save that a killed process never finished.
+	if old, err := filepath.Glob(filepath.Join(dir, "catalogue-*.tmp")); err == nil {
+		for _, f := range old {
+			os.Remove(f)
+		}
+	}
 	b, err := os.ReadFile(s.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

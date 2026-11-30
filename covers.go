@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -122,6 +123,9 @@ func (a *App) optimizeStoredCovers() {
 			continue
 		}
 		changed++
+		if id, err := strconv.ParseInt(strings.TrimSuffix(filepath.Base(f), ".jpg"), 10, 64); err == nil {
+			a.covers.forget(id)
+		}
 	}
 	log.Printf("covers: optimized %d of %d, %.1f MB → %.1f MB", changed, len(files), float64(before)/1e6, float64(after)/1e6)
 	os.WriteFile(marker, []byte("ok\n"), 0o644)

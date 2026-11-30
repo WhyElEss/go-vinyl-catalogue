@@ -19,6 +19,8 @@ jobs:
         run: go vet ./...
       - name: Test (race)
         run: go test -race -count=1 ./...
+      - name: JavaScript syntax
+        run: for f in static/*.js; do node --check "$f" || exit 1; done
       - name: Build linux/arm64
         run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
 
@@ -47,6 +49,8 @@ jobs:
           platforms: linux/arm64,linux/amd64
           build-args: VERSION=${{ steps.v.outputs.short }}
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ghcr.io/whyeless/vinyl-catalogue:${{ steps.v.outputs.short }}
             ghcr.io/whyeless/vinyl-catalogue:latest

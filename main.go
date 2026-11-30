@@ -37,16 +37,33 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go app.syncLoop(ctx)
+	synced := make(chan struct{})
+	go func() {
+		app.syncLoop(ctx)
+		close(synced)
+	}()
+	// ListenAndServe returns as soon as Shutdown is called; the program must
+	// then wait for Shutdown to finish (net/http docs) and for the sync to
+	// save what it has read. Docker sends SIGKILL 10 s after SIGTERM, so
+	// both get 4 s each.
+	shutdown := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		sctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		close(shutdown)
 	}()
 
 	log.Printf("vinyl-catalogue %s listening on %s, data in %s, Discogs user %s", version, cfg.Listen, cfg.DataDir, cfg.DiscogsUser)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-shutdown
+	select {
+	case <-synced:
+	case <-time.After(4 * time.Second):
+		log.Printf("sync did not stop in time")
+	}
+	log.Printf("stopped")
 }

@@ -28,7 +28,8 @@
     </button>
   </div>
 
-  <section id="stage" class="stage" aria-live="polite">
+  <p id="status" class="sr-only" aria-live="polite"></p>
+  <section id="stage" class="stage">
     {{if not .Releases}}<p class="empty">{{t "empty"}}</p>{{end}}
     <noscript><div class="wall" id="fallback">
       {{range .Releases}}<a class="card" href="/release/{{.I}}">

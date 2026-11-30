@@ -42,8 +42,9 @@ import (
 // no rejected answer gets a link. Only "barcode", "found" and "manual" get a
 // link on the card; "unsure" and "none" get none.
 
-// appleManual are albums the owner gave by hand, keyed by Discogs release id.
-// The search never changes them.
+// appleManual are albums given by hand in the code, keyed by Discogs release
+// id (before the "Apple Music" collection field existed). The owner's field
+// (Release.AppleAlbum) wins over this map. The search never changes either.
 var appleManual = map[int64]int64{
 	14905875: 882658777, // 久石譲 – 魔女の宅急便 サントラ音楽集: Japanese title, no durations on Discogs, a Japanese barcode Apple does not know
 }
@@ -54,6 +55,40 @@ type AppleMatch struct {
 	Status    string    `json:"status"` // manual, barcode, found, unsure, none
 	Score     float64   `json:"score,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
+	// VerifiedAt is when Apple last confirmed a linked album still exists
+	// (zero: never since it was found, so CheckedAt counts).
+	VerifiedAt time.Time `json:"verified_at,omitempty"`
+}
+
+// appleAlbumField is the owner's collection field (matched without regard to
+// case) that names a record's Apple Music album by hand: its URL, e.g.
+// https://music.apple.com/ca/album/kikis-delivery-service/882658777, or the
+// number alone.
+const appleAlbumField = "apple music"
+
+var reDigits = regexp.MustCompile(`[0-9]{5,}`)
+
+// parseAppleAlbum reads the album id from the field's value: the last long
+// number in the address before any "?" (a song link's ?i= is the track).
+func parseAppleAlbum(v string) int64 {
+	v = strings.TrimSpace(v)
+	if i := strings.IndexByte(v, '?'); i >= 0 {
+		v = v[:i]
+	}
+	all := reDigits.FindAllString(v, -1)
+	if len(all) == 0 {
+		return 0
+	}
+	n, _ := strconv.ParseInt(all[len(all)-1], 10, 64)
+	return n
+}
+
+// manualAlbum is the album given by hand for r, 0 for none.
+func manualAlbum(r *Release) int64 {
+	if r.AppleAlbum != 0 {
+		return r.AppleAlbum
+	}
+	return appleManual[r.ID]
 }
 
 // linked says whether the card shows the Apple Music link.
@@ -1079,7 +1114,9 @@ func (a *App) matchApple(ctx context.Context, releases []Release) error {
 		return nil
 	}
 	var todo []*appleRel
+	var verify []int64 // release ids whose linked album is checked again
 	seen := map[int64]bool{}
+	manual := map[int64]int64{}
 	a.store.view(func(d *Data) {
 		for i := range releases {
 			r := &releases[i]
@@ -1087,7 +1124,8 @@ func (a *App) matchApple(ctx context.Context, releases []Release) error {
 				continue
 			}
 			seen[r.ID] = true
-			if _, ok := appleManual[r.ID]; ok {
+			if album := manualAlbum(r); album != 0 {
+				manual[r.ID] = album
 				continue
 			}
 			det, ok := d.Details[r.ID]
@@ -1095,20 +1133,65 @@ func (a *App) matchApple(ctx context.Context, releases []Release) error {
 				continue
 			}
 			m := d.Apple[r.ID]
-			if m != nil && (m.linked() || time.Since(m.CheckedAt) < appleRecheck) {
-				continue
+			switch {
+			case m != nil && m.Status == "manual":
+				// given by hand once, no longer: search again
+				todo = append(todo, appleRelFor(d, r, det))
+			case m.linked():
+				if since(m) >= appleRecheck {
+					verify = append(verify, r.ID)
+				}
+			case m == nil || time.Since(m.CheckedAt) >= appleRecheck:
+				todo = append(todo, appleRelFor(d, r, det))
 			}
-			todo = append(todo, appleRelFor(d, r, det))
 		}
 	})
 	if err := a.store.update(func(d *Data) {
-		for id, album := range appleManual {
+		for id, album := range manual {
 			if m := d.Apple[id]; m == nil || m.Status != "manual" || m.Album != album {
 				d.Apple[id] = &AppleMatch{Album: album, Status: "manual", CheckedAt: time.Now().UTC()}
 			}
 		}
 	}); err != nil {
 		return err
+	}
+
+	// Albums do disappear from Apple Music (licences end, a reissue replaces
+	// them). A linked album is looked up again every appleRecheck; one Apple
+	// no longer knows in either store is searched for anew.
+	gone := 0
+	for _, id := range verify {
+		ok, err := a.appleAlbumExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("apple music check %d: %w", id, err)
+		}
+		a.store.mu.Lock()
+		if m := a.store.data.Apple[id]; m != nil {
+			if ok {
+				m.VerifiedAt = time.Now().UTC()
+			} else {
+				gone++
+				delete(a.store.data.Apple, id)
+			}
+		}
+		a.store.mu.Unlock()
+		if !ok {
+			a.store.view(func(d *Data) {
+				det := d.Details[id]
+				for i := range releases {
+					if releases[i].ID == id && det != nil {
+						todo = append(todo, appleRelFor(d, &releases[i], det))
+						break
+					}
+				}
+			})
+		}
+	}
+	if len(verify) > 0 {
+		log.Printf("sync: Apple Music albums checked again: %d, gone: %d", len(verify), gone)
+		if err := a.store.update(func(*Data) {}); err != nil {
+			return err
+		}
 	}
 	if len(todo) == 0 {
 		return nil
@@ -1126,7 +1209,7 @@ func (a *App) matchApple(ctx context.Context, releases []Release) error {
 			links++
 		}
 		a.store.mu.Lock()
-		if _, manual := appleManual[r.id]; !manual {
+		if _, isManual := manual[r.id]; !isManual {
 			a.store.data.Apple[r.id] = &res
 		}
 		a.store.mu.Unlock()
@@ -1138,4 +1221,39 @@ func (a *App) matchApple(ctx context.Context, releases []Release) error {
 	}
 	log.Printf("sync: Apple Music searched for %d releases in %s, %d linked", len(todo), time.Since(start).Round(time.Second), links)
 	return nil
+}
+
+// since is how long ago a linked album was last confirmed.
+func since(m *AppleMatch) time.Duration {
+	t := m.VerifiedAt
+	if t.IsZero() {
+		t = m.CheckedAt
+	}
+	return time.Since(t)
+}
+
+// appleAlbumExists asks Apple whether the album linked for release id is
+// still there, in the Canadian store and then the US one.
+func (a *App) appleAlbumExists(ctx context.Context, id int64) (bool, error) {
+	var album int64
+	a.store.view(func(d *Data) {
+		if m := d.Apple[id]; m != nil {
+			album = m.Album
+		}
+	})
+	if album == 0 {
+		return false, nil
+	}
+	for _, country := range []string{"ca", "us"} {
+		res, err := a.apple.get(ctx, "/lookup", url.Values{"id": {strconv.FormatInt(album, 10)}, "country": {country}})
+		if err != nil {
+			return false, err
+		}
+		for _, x := range res {
+			if x.WrapperType == "collection" && x.CollectionID == album {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

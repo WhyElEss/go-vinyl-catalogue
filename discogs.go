@@ -67,8 +67,26 @@ func (d *discogsAPI) wait(ctx context.Context) error {
 	return nil
 }
 
+// retryWaits are the pauses before the second, third and fourth attempt of
+// a request that failed on the way (network error, timeout, HTTP 5xx). A 429
+// waits a full minute instead, Discogs' window.
+var retryWaits = []time.Duration{5 * time.Second, 20 * time.Second, time.Minute}
+
+// sleep waits d or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // get fetches path (with query) from the API into out. A 429 answer is
-// retried after a minute, up to three times.
+// retried after a minute, a network error or 5xx after retryWaits; each up
+// to three times.
 func (d *discogsAPI) get(ctx context.Context, path string, out any) error {
 	for attempt := 0; ; attempt++ {
 		if err := d.wait(ctx); err != nil {
@@ -83,35 +101,46 @@ func (d *discogsAPI) get(ctx context.Context, path string, out any) error {
 		if d.token != "" {
 			req.Header.Set("Authorization", "Discogs token="+d.token)
 		}
-		resp, err := d.client.Do(req)
-		if err != nil {
-			return err
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		if err != nil {
-			return err
-		}
+		status, body, err := d.do(req)
+		transient := err != nil || status >= 500
 		switch {
-		case resp.StatusCode == http.StatusTooManyRequests && attempt < 3:
-			t := time.NewTimer(time.Minute)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return ctx.Err()
-			case <-t.C:
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case transient && attempt < len(retryWaits):
+			if err := sleep(ctx, retryWaits[attempt]); err != nil {
+				return err
 			}
 			continue
-		case resp.StatusCode == http.StatusNotFound:
+		case err != nil:
+			return err
+		case status == http.StatusTooManyRequests && attempt < 3:
+			if err := sleep(ctx, time.Minute); err != nil {
+				return err
+			}
+			continue
+		case status == http.StatusNotFound:
 			return errNotFound
-		case resp.StatusCode != http.StatusOK:
-			return fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		case status != http.StatusOK:
+			return fmt.Errorf("GET %s: HTTP %d", path, status)
 		}
 		if err := json.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("GET %s: %w", path, err)
 		}
 		return nil
 	}
+}
+
+func (d *discogsAPI) do(req *http.Request) (int, []byte, error) {
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, body, nil
 }
 
 // API shapes (only the fields the site uses).

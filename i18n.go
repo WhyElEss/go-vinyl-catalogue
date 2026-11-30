@@ -50,6 +50,8 @@ var texts = map[string]string{
 	"spotify_search": "Search for this album on Spotify",
 	"details_wait":   "Tracklist and notes are still being read from Discogs.",
 	"attribution":    "Data provided by Discogs",
+	// Required word for word by Discogs' API Terms of Use (2025-05-27).
+	"discogs_notice": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
 	"not_found":      "There is no such record in the collection.",
 	"empty":          "The collection is being read from Discogs. Refresh the page in a minute.",
 	"other":          "Other",

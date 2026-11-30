@@ -92,6 +92,8 @@ func fakeApple(t *testing.T, calls *[]string) *httptest.Server {
 			res = append(res, `{"wrapperType":"artist","artistId":60,"artistName":"Bee Gees"}`,
 				album(601, 60, "Bee Gees", "Main Course", "1975-06-01T07:00:00Z", 10),
 				album(602, 60, "Bee Gees", "Main Course (Live)", "1990-06-01T07:00:00Z", 10))
+		case q.Get("id") == "601" && q.Get("entity") == "":
+			res = append(res, album(601, 60, "Bee Gees", "Main Course", "1975-06-01T07:00:00Z", 10)) // still on Apple Music
 		case q.Get("entity") == "song":
 			for _, id := range strings.Split(q.Get("id"), ",") {
 				if id == "601" {
@@ -117,7 +119,9 @@ func TestMatchApple(t *testing.T) {
 		d.Details[10].Barcodes = []string{"0123456789012"}
 		d.Details[12] = &Details{IDsRead: true, Tracklist: []Track{{Position: "A1", Duration: "4:50"}, {Position: "A2", Duration: "4:16"}, {Position: "A3", Duration: "3:36"}}}
 	})
-	appleManual[11] = 777 // as for Kiki: given by hand
+	// Release 11's album is given by hand in the owner's "Apple Music"
+	// field (77777, see fakeDiscogs); it wins over the map in the code.
+	appleManual[11] = 777
 	defer delete(appleManual, 11)
 	a.store.update(func(d *Data) { d.Apple[11] = &AppleMatch{Album: 1, Status: "none"} })
 
@@ -136,8 +140,8 @@ func TestMatchApple(t *testing.T) {
 	if m := got[10]; m.Status != "barcode" || m.Album != 500 {
 		t.Errorf("Abbey Road = %+v, want barcode 500", m)
 	}
-	if m := got[11]; m.Status != "manual" || m.Album != 777 {
-		t.Errorf("manual album = %+v, want manual 777", m)
+	if m := got[11]; m.Status != "manual" || m.Album != 77777 {
+		t.Errorf("manual album = %+v, want manual 77777 from the collection field", m)
 	}
 	if m := got[12]; m.Status != "found" || m.Album != 601 {
 		t.Errorf("Main Course = %+v, want found 601 (not the live album)", m)
@@ -162,7 +166,7 @@ func TestMatchApple(t *testing.T) {
 		t.Errorf("second run made %d requests, want none: %v", len(calls)-n, calls[n:])
 	}
 	a.store.view(func(d *Data) {
-		if m := d.Apple[11]; m.Status != "manual" || m.Album != 777 {
+		if m := d.Apple[11]; m.Status != "manual" || m.Album != 77777 {
 			t.Errorf("manual album after second run = %+v", m)
 		}
 	})

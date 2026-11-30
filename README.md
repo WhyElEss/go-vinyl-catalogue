@@ -33,7 +33,7 @@ The site is in English only, with a day and a night theme.
 - **Sort as.** Where the rules put a record in the wrong place (two parts of one release with different titles, say), the owner can add a text field named **Sort as** to their Discogs collection fields and fill it in for that record: its value takes the place of the title in sorting. It is read with the owner's token (`DISCOGS_TOKEN`), as Discogs shows private collection fields only to the owner, and picked up at the next sync. Only this field is read; the owner's other collection fields (condition, notes and so on) are neither stored nor shown, and the page itself gets only each record's place in the order, not the text.
 - **Search** over artist, title, genres and styles, labels, catalogue numbers, format and years; every word must match.
 - **Random** opens a random record (from the search results, if there is a search).
-- **Release card** (an overlay on the collection page, and a page of its own at `/release/<id>/<slug>` for direct links): cover, artist, title, original year, genres and styles, labels and catalogue numbers, format as Discogs writes it ("1 × Vinyl, LP, Album, Reissue, Orange"), this pressing's release date and country, the tracklist with headings and durations, the Discogs release notes (folded), and links: the release on Discogs, the album on Apple Music (when it was found) and a search for the album on Spotify. The overlay grows out of the cover that was chosen (the front record of a pile, a card on the wall): its own cover starts exactly over the small one and the rest of the card fades in around it; closing (×, Esc, a click outside) shrinks it back into that cover. Without a cover on screen (Random, Forward) it rises in and sinks out; none with "reduce motion" on.
+- **Release card** (an overlay on the collection page, and a page of its own at `/release/<Discogs release id>/<slug>` for direct links; older addresses by collection instance and addresses with an outdated slug redirect there, and each page names its address as canonical): cover, artist, title, original year, genres and styles, labels and catalogue numbers, format as Discogs writes it ("1 × Vinyl, LP, Album, Reissue, Orange"), this pressing's release date and country, the tracklist with headings and durations, the Discogs release notes (folded), and links: the release on Discogs, the album on Apple Music (when it was found) and a search for the album on Spotify. The overlay grows out of the cover that was chosen (the front record of a pile, a card on the wall): its own cover starts exactly over the small one and the rest of the card fades in around it; closing (×, Esc, a click outside) shrinks it back into that cover. Without a cover on screen (Random, Forward) it rises in and sinks out; none with "reduce motion" on.
 - **Listen.** Next to the Discogs link the card links the album on Apple Music, where anyone can play part of every track without an account, and a Spotify search for the album. Nothing is embedded: the links open the services themselves. Each link has its service's icon in the link colour (from [Simple Icons](https://simpleicons.org), CC0). The Apple Music link goes to `geo.music.apple.com/album/<id>`, which sends each visitor to their own country's store (from Canada it went to `/ca/`; `music.apple.com/album/<id>` without a country always went to `/us/`). Spotify's Web API only serves apps whose owner pays for Premium (since February 2026), so the Spotify link is a search (`open.spotify.com/search/<artist title>/albums`, an album grid that opens without signing in), not a checked album. How the Apple Music album is found is described below.
 - **Nothing personal.** The site keeps and shows only what Discogs says about the releases: no date added, no rating, no condition, no notes, no profile.
 - **Themes.** The theme follows the system until the visitor picks one with the button in the header (system → day → night); the choice is kept in the browser.
@@ -46,13 +46,13 @@ The site is in English only, with a day and a night theme.
 There are two kinds of sync:
 
 - **At start** (every container start): the collection list, and whatever is still missing — covers, release details, original years. New records appear this way after a restart.
-- **Daily** (`SYNC_INTERVAL`, 24 hours after the last one; at start too when the last one is older): the list and **every** release again. Edited tracklists and notes arrive this way, and so do covers: when someone uploads a better scan to Discogs and it becomes the release's primary image, the release names a different image URL (the URL carries the stored file's name, e.g. `R-31012123-1718895704-8819.jpeg`, with the upload time in it), the new file is downloaded and replaces ours, and the page asks browsers for it under a new `?v=`.
+- **Every 5 hours** (`SYNC_INTERVAL`, counted from the end of the last one; at start too when the last one is older): the list and **every** release again. Discogs' [API Terms of Use](https://support.discogs.com/hc/en-us/articles/360009334593) forbid showing data more than 6 hours older than on Discogs, so a longer `SYNC_INTERVAL` is cut to 5 hours. New records appear this way too. A release Discogs fails to answer for (after three retries of a network error or 5xx) keeps its old details until the next sync; five failures in a row end the sync, Discogs being down, and it is tried again in an hour. An empty collection list, when the site knows records, is taken for a fault and changes nothing. Edited tracklists and notes arrive this way, and so do covers: when someone uploads a better scan to Discogs and it becomes the release's primary image, the release names a different image URL (the URL carries the stored file's name, e.g. `R-31012123-1718895704-8819.jpeg`, with the upload time in it), the new file is downloaded and replaces ours, and the page asks browsers for it under a new `?v=`.
 
 | What | Discogs API | When |
 |---|---|---|
 | Owner's name | `GET /users/{user}` | Every sync |
 | Collection list (folder 0, "All") | `GET /users/{user}/collection/folders/0/releases`, 100 per page | Every sync |
-| Tracklist, notes, country, release date, primary image | `GET /releases/{id}` | Missing ones at start; all of them daily |
+| Tracklist, notes, country, release date, primary image | `GET /releases/{id}` | Missing ones at start; all of them every 5 hours |
 | Cover | the release's primary image (Discogs serves up to 600 px), from `i.discogs.com`; the list's `cover_image` until the release is read | When missing or when the image URL changed |
 | Original year | `GET /masters/{id}` (`year`) | Once per master |
 | Barcodes (for Apple Music) | `GET /releases/{id}` (`identifiers`) | With the details |
@@ -66,13 +66,15 @@ After the Discogs part of a sync, the site looks for each record on Apple Music 
 3. only when still nothing sure: `search?entity=album&attribute=albumTerm` by title, then the US store for artists and titles;
 4. the track durations of the best candidates (`lookup?id=a,b,c&entity=song`) against the Discogs tracklist: matching durations confirm an album whose title is in another alphabet ("Музыка во Вселенной" for "Music In The Universe") and are required when Apple files the album under someone not credited on the record (a recording listed under its composer, a compilation under one performer).
 
-Titles and artists are compared after dropping case, accents, punctuation, a leading "The" and edition words (Remastered, Deluxe Edition, Original Motion Picture Soundtrack…); a live, instrumental or karaoke version, another volume number, a single in place of an LP or a compilation with another number of tracks counts against a candidate. Each record ends up as one of: **barcode**, **found** (sure), **unsure**, **none**, or **manual** (an album given by hand in `applemusic.go`, which the search never changes). Only barcode, found and manual get a link. These rules were tuned on the owner's 319 releases and checked against three rounds of the owner's own review: none of the answers the owner rejected gets a link.
+Titles and artists are compared after dropping case, accents, punctuation, a leading "The" and edition words (Remastered, Deluxe Edition, Original Motion Picture Soundtrack…); a live, instrumental or karaoke version, another volume number, a single in place of an LP or a compilation with another number of tracks counts against a candidate. Each record ends up as one of: **barcode**, **found** (sure), **unsure**, **none**, or **manual** (an album given by hand, which the search never changes: the owner's Discogs collection field **Apple Music** holding the album's address, e.g. `https://music.apple.com/ca/album/…/882658777`, read with the token like Sort as; or, for the one album set before that field existed, the map in `applemusic.go`; the field wins). Only barcode, found and manual get a link. These rules were tuned on the owner's 319 releases and checked against three rounds of the owner's own review: none of the answers the owner rejected gets a link.
 
-The search runs once per record: new records get it at the next sync, and records without a link are tried again after 30 days. The first run after this feature arrived read every release's details again (for the barcodes) and then searched every record, about half an hour at Apple's pace. The results are kept in `catalogue.json` (`apple_music`, by Discogs release id).
+The search runs once per record: new records get it at the next sync, and records without a link are tried again after 30 days. Linked albums are looked up again every 30 days too (`lookup?id=`, Canadian then US store): an album Apple no longer has is searched for anew instead of keeping a dead link. The first run after this feature arrived read every release's details again (for the barcodes) and then searched every record, about half an hour at Apple's pace. The results are kept in `catalogue.json` (`apple_music`, by Discogs release id).
 
-The collection must be public on Discogs; the site reads it without signing in. Discogs allows 25 requests a minute without a token and 60 with one, counted over a moving minute; the app spaces its requests so it stays under the limit and waits a minute on a 429. Measured on the Pi with the 320 records of the first deployment and no token: the list takes about 10 seconds; reading 249 releases with their masters took 22 min 48 s, so the very first sync (every release and master) takes about half an hour; a daily refresh of all 319 releases took 13 min 28 s. The list and covers appear within the first minute; tracklists and original years fill in as they are read, newest records first, and the data file is saved every 10 releases.
+The collection must be public on Discogs; the site reads it without signing in. Discogs allows 25 requests a minute without a token and 60 with one, counted over a moving minute; the app spaces its requests so it stays under the limit and waits a minute on a 429. Measured on the Pi with the 320 records of the first deployment and no token: the list takes about 10 seconds; reading 249 releases with their masters took 22 min 48 s, so the very first sync (every release and master) takes about half an hour; a full refresh of all 319 releases took 13 min 28 s without the token and 5 min 41 s with it. The list and covers appear within the first minute; tracklists and original years fill in as they are read, newest records first, and the data file is saved every 10 releases.
 
-Custom collection fields (media and sleeve condition, your own notes) are not part of the public API answer and are not shown.
+Custom collection fields (media and sleeve condition, your own notes) are not part of the public API answer and are not shown; with the owner's token only the two fields named **Sort as** and **Apple Music** are read.
+
+As Discogs' API Terms of Use require, every page says "Data provided by Discogs", linked to the Discogs page with that data (the owner's collection on the collection page, the release on a record's page and card), and carries the notice that the site uses Discogs' API but is not affiliated with Discogs.
 
 Covers and data are served from the app itself, so the pages load nothing from other sites (the Content Security Policy allows only the site's own origin).
 
@@ -90,7 +92,7 @@ Covers and data are served from the app itself, so the pages load nothing from o
 |---|---|
 | `main.go`, `config.go` | Start-up, configuration from the environment |
 | `discogs.go` | Discogs API client: request spacing, retry on 429, response shapes |
-| `sync.go` | The sync loop (at start and daily): collection list, covers, release details, master years |
+| `sync.go` | The sync loop (at start and every 5 hours): collection list, covers, release details, master years |
 | `applemusic.go` | Apple Music: iTunes Search API client, the matching rules, manual albums, the sync step |
 | `store.go` | Data model and the JSON store: one lock, atomic file replace |
 | `catalogue.go` | Artist names and sort keys, format lines, dates, notes markup, the JSON for the page script |
@@ -144,6 +146,10 @@ networks:
 
 In Cloudflare: **Networking → Tunnels → Create a tunnel**, copy the token, then **Routes → Add route → Published application** with the service URL `http://vinyl:8097`. Set `BASE_URL` in the app's `.env` to the public origin.
 
+### A second copy elsewhere
+
+A second box can run the same image as a standby. It needs no data from the first one: it reads Discogs itself on the same schedule (Discogs counts its rate limit per source address, so the two do not share it) and serves the same pages. Give it its **own** tunnel and hostname, keep `BASE_URL` at the main public origin (the second hostname is then not indexed, and a failover is only a change of which tunnel the main hostname points to), and on a box with a public address set `HOST_PORT=127.0.0.1:8097`. Seeding it once with a copy of the first box's data volume keeps the Apple Music matches the owner reviewed (`docker cp vinyl:/data -` on one side, `docker cp -a - vinyl:/` into the created but not yet started container on the other).
+
 ## Configuration
 
 See [.env.example](.env.example).
@@ -152,15 +158,17 @@ See [.env.example](.env.example).
 |---|---|
 | `DISCOGS_USER` | Required. Whose collection is shown |
 | `DISCOGS_TOKEN` | Optional personal access token of the collection owner: raises the API limit from 25 to 60 requests a minute and lets the site read the private **Sort as** collection field |
-| `SYNC_INTERVAL` | How often every release is read again (Go duration, at least `1h`; default `24h`) |
-| `BASE_URL` | Public origin, for link previews |
-| `HOST_PORT` | Host port for the LAN (default 8097) |
+| `SYNC_INTERVAL` | How often every release is read again (Go duration, `1h` to `5h`, default `5h`; longer values are cut to `5h`, see above) |
+| `BASE_URL` | Public origin: link previews, canonical links, sitemap. A request under any other host name (a second copy's own hostname, the LAN address) gets `X-Robots-Tag: noindex` |
+| `HOST_PORT` | Host port for the LAN (default 8097); `127.0.0.1:8097` publishes it on the host's loopback only, for a box with a public address |
 | `TZ` | Time zone for dates and logs |
 | `VINYL_TAG` | Image tag Compose runs |
 
 ## Development
 
-There are no dependencies beyond the Go standard library. CI runs `gofmt`, `go vet`, `go test -race` and a `linux/arm64` build on every push, and publishes the image on every push to `main`.
+There are no dependencies beyond the Go standard library. CI runs `gofmt`, `go vet`, `go test -race`, a syntax check of the page scripts (`node --check`) and a `linux/arm64` build on every push, and publishes the image on every push to `main` (cross-compiled, not emulated, with the build cache kept between runs).
+
+Static files are cached for a year only when asked for under the running build's `?v=`, which is how the pages link them; any other request (the fonts the stylesheet names) is cached for a day.
 
 ```bash
 go test ./...

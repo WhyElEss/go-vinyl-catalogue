@@ -57,13 +57,17 @@ func (a *App) syncOnce(ctx context.Context, full bool) error {
 	}
 	// The owner's "Sort as" field, if there is one (by name, any case). A
 	// failure here only means no custom order this time.
-	sortField := 0
+	// The same for "Apple Music", the album given by hand.
+	sortField, appleField := 0, 0
 	if f, err := a.discogs.collectionFields(ctx, a.cfg.DiscogsUser); err != nil {
 		log.Printf("sync: collection fields: %v", err)
 	} else {
 		for _, x := range f.Fields {
-			if strings.EqualFold(strings.TrimSpace(x.Name), sortAsField) {
+			switch name := strings.TrimSpace(x.Name); {
+			case strings.EqualFold(name, sortAsField):
 				sortField = x.ID
+			case strings.EqualFold(name, appleAlbumField):
+				appleField = x.ID
 			}
 		}
 	}
@@ -78,12 +82,24 @@ func (a *App) syncOnce(ctx context.Context, full bool) error {
 			rel := releaseFromAPI(r.ID, r.InstanceID, r.Basic.MasterID, r.Basic.Title, r.Basic.CoverImage,
 				r.Basic.Year, r.Basic.Artists, r.Basic.Formats, r.Basic.Labels, r.Basic.Genres, r.Basic.Styles)
 			for _, n := range r.Notes {
-				if sortField != 0 && n.FieldID == sortField {
+				switch {
+				case sortField != 0 && n.FieldID == sortField:
 					rel.SortAs = strings.TrimSpace(n.Value)
+				case appleField != 0 && n.FieldID == appleField:
+					rel.AppleAlbum = parseAppleAlbum(n.Value)
 				}
 			}
 			releases = append(releases, rel)
 		}
+	}
+
+	// An empty answer for a collection we know is not empty is far more
+	// likely a passing fault on Discogs' side than the owner selling every
+	// record at once: keep what the site shows and try again later.
+	var known int
+	a.store.view(func(d *Data) { known = len(d.Releases) })
+	if len(releases) == 0 && known > 0 {
+		return fmt.Errorf("collection list came back empty (we have %d releases); keeping them", known)
 	}
 
 	var before int
@@ -108,6 +124,7 @@ func (a *App) syncOnce(ctx context.Context, full bool) error {
 	}
 	replaced := a.fetchCovers(ctx, releases)
 	if full {
+		a.removeOrphanCovers(releases)
 		if err := a.store.update(func(d *Data) { d.FullSyncAt = time.Now().UTC() }); err != nil {
 			return err
 		}
@@ -270,7 +287,10 @@ func (a *App) fetchCovers(ctx context.Context, releases []Release) (replaced int
 		if len(old) > 0 {
 			replaced++
 		}
-		os.WriteFile(srcFile, []byte(w.src), 0o644)
+		if err := writeFileAtomic(srcFile, []byte(w.src)); err != nil {
+			log.Printf("cover %d: %v", w.id, err)
+		}
+		a.covers.forget(w.id)
 	}
 	if failed > 3 {
 		log.Printf("covers: %d downloads failed", failed)
@@ -304,13 +324,54 @@ func (a *App) downloadCover(ctx context.Context, src, dst string) error {
 	if len(b) < 3 || b[0] != 0xFF || b[1] != 0xD8 {
 		return errors.New("not a JPEG")
 	}
-	b = optimizeCover(b)
-	tmp := dst + ".tmp"
+	return writeFileAtomic(dst, optimizeCover(b))
+}
+
+// writeFileAtomic replaces path with b: a temporary file, then a rename, so a
+// reader never sees half a file.
+func writeFileAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return os.Rename(tmp, path)
 }
+
+// removeOrphanCovers deletes the covers of releases no longer in the
+// collection (they would otherwise pile up forever). Called after a full
+// sync only, with the list that sync read.
+func (a *App) removeOrphanCovers(releases []Release) {
+	if len(releases) == 0 {
+		return
+	}
+	keep := map[string]bool{}
+	for _, r := range releases {
+		keep[strconv.FormatInt(r.ID, 10)] = true
+	}
+	files, err := filepath.Glob(filepath.Join(a.coversDir, "*.jpg"))
+	if err != nil {
+		return
+	}
+	removed := 0
+	for _, f := range files {
+		id := strings.TrimSuffix(filepath.Base(f), ".jpg")
+		if _, err := strconv.ParseInt(id, 10, 64); err != nil || keep[id] {
+			continue
+		}
+		os.Remove(f)
+		os.Remove(f + ".src")
+		n, _ := strconv.ParseInt(id, 10, 64)
+		a.covers.forget(n)
+		removed++
+	}
+	if removed > 0 {
+		log.Printf("covers: removed %d of releases no longer in the collection", removed)
+	}
+}
+
+// maxFailsInRow consecutive failed requests end a sync: Discogs is down.
+const maxFailsInRow = 5
 
 // fetchDetails reads release details (all of them when full, else the
 // missing ones) and the original years still unknown, in list order (newest
@@ -342,18 +403,43 @@ func (a *App) fetchDetails(ctx context.Context, releases []Release, full bool) (
 	if len(jobs) == 0 {
 		return 0, nil
 	}
-	read := 0
+	read, failed, inRow := 0, 0, 0
 	// Whatever was read before an error or shutdown is kept.
 	defer a.store.update(func(*Data) {})
+	// One release that keeps failing (Discogs answers 5xx for it, say) must
+	// not stop the other 300 from being refreshed, nor make every hour start
+	// the whole refresh again: it keeps its old details and is read next
+	// time. Many failures in a row mean Discogs itself is down: stop.
+	fail := func(what string, id int64, err error) error {
+		failed++
+		inRow++
+		if failed <= 3 {
+			log.Printf("sync: %s %d: %v", what, id, err)
+		}
+		if inRow >= maxFailsInRow {
+			return fmt.Errorf("%d requests in a row failed, last %s %d: %w", inRow, what, id, err)
+		}
+		return nil
+	}
 	for i, j := range jobs {
+		if ctx.Err() != nil {
+			return read, ctx.Err()
+		}
 		if j.id != 0 {
 			rel, err := a.discogs.release(ctx, j.id)
 			switch {
 			case errors.Is(err, errNotFound):
 				rel = apiRelease{}
+				err = nil
+			case err != nil && ctx.Err() != nil:
+				return read, ctx.Err()
 			case err != nil:
-				return read, fmt.Errorf("release %d: %w", j.id, err)
+				if ferr := fail("release", j.id, err); ferr != nil {
+					return read, ferr
+				}
+				continue
 			}
+			inRow = 0
 			det := &Details{Country: rel.Country, Released: rel.Released, Notes: strings.TrimSpace(rel.Notes),
 				Tracklist: convertTracks(rel.Tracklist), Cover: primaryImage(rel), ReadAt: time.Now().UTC(),
 				Barcodes: barcodes(rel), IDsRead: true}
@@ -366,18 +452,28 @@ func (a *App) fetchDetails(ctx context.Context, releases []Release, full bool) (
 		a.store.view(func(d *Data) { _, haveMaster = d.MasterYears[j.master] })
 		if j.master != 0 && !haveMaster {
 			m, err := a.discogs.master(ctx, j.master)
-			if err != nil && !errors.Is(err, errNotFound) {
-				return read, fmt.Errorf("master %d: %w", j.master, err)
+			switch {
+			case err != nil && ctx.Err() != nil:
+				return read, ctx.Err()
+			case err != nil && !errors.Is(err, errNotFound):
+				if ferr := fail("master", j.master, err); ferr != nil {
+					return read, ferr
+				}
+			default:
+				inRow = 0
+				a.store.mu.Lock()
+				a.store.data.MasterYears[j.master] = m.Year
+				a.store.mu.Unlock()
 			}
-			a.store.mu.Lock()
-			a.store.data.MasterYears[j.master] = m.Year
-			a.store.mu.Unlock()
 		}
 		if (i+1)%10 == 0 {
 			if err := a.store.update(func(*Data) {}); err != nil {
 				return read, err
 			}
 		}
+	}
+	if failed > 0 {
+		log.Printf("sync: %d requests failed; those releases keep their old details until the next sync", failed)
 	}
 	return read, nil
 }

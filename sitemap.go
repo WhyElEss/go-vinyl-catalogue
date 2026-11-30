@@ -20,8 +20,12 @@ func (a *App) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	loc("/")
 	a.store.view(func(d *Data) {
+		seen := map[int64]bool{} // a release owned twice has one page
 		for i := range d.Releases {
-			loc(releasePath(&d.Releases[i]))
+			if !seen[d.Releases[i].ID] {
+				seen[d.Releases[i].ID] = true
+				loc(releasePath(&d.Releases[i]))
+			}
 		}
 	})
 	buf.WriteString("</urlset>\n")
