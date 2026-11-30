@@ -1,4 +1,4 @@
-# vinyl-catalogue
+# go-vinyl-catalogue
 
 A read-only showcase of one Discogs user's record collection. One Go binary built only on the standard library, all state in one JSON file plus a folder of covers, runs in Docker on a Raspberry Pi behind a Cloudflare Tunnel.
 
@@ -109,7 +109,7 @@ Covers and data are served from the app itself, so the pages load nothing from o
 
 ## Running on a server
 
-The host keeps only `docker-compose.yml` and `.env`; CI publishes the image as `ghcr.io/whyeless/vinyl-catalogue:<7-character commit>` for linux/arm64 and linux/amd64.
+The host keeps only `docker-compose.yml` and `.env`; CI publishes the image as `ghcr.io/whyeless/go-vinyl-catalogue:<7-character commit>` for linux/arm64 and linux/amd64.
 
 ```bash
 mkdir ~/vinyl && cd ~/vinyl

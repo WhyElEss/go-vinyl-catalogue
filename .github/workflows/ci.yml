@@ -24,7 +24,7 @@ jobs:
       - name: Build linux/arm64
         run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
 
-  # Every commit on main becomes ghcr.io/whyeless/vinyl-catalogue:<7-char commit>.
+  # Every commit on main becomes ghcr.io/whyeless/go-vinyl-catalogue:<7-char commit>.
   image:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -52,5 +52,5 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: |
-            ghcr.io/whyeless/vinyl-catalogue:${{ steps.v.outputs.short }}
-            ghcr.io/whyeless/vinyl-catalogue:latest
+            ghcr.io/whyeless/go-vinyl-catalogue:${{ steps.v.outputs.short }}
+            ghcr.io/whyeless/go-vinyl-catalogue:latest

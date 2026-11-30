@@ -1,3 +1,3 @@
-module github.com/WhyElEss/vinyl-catalogue
+module github.com/WhyElEss/go-vinyl-catalogue
 
 go 1.26
