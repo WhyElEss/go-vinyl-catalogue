@@ -25,7 +25,19 @@ type discogsAPI struct {
 	mu   sync.Mutex
 	gap  time.Duration
 	next time.Time
+	// limited counts 429 answers (each costs a minute's wait), for the log.
+	limited int
 }
+
+// lowRemaining: when Discogs says this few requests are left in the moving
+// minute, the next one waits lowWait. The limit belongs to the token, not the
+// box (measured 2026-11-30: 10 requests from the Pi, and the Amsterdam copy's
+// first request reported 21 used), so two copies syncing at the same time
+// would otherwise run into 429s and wait a whole minute each time.
+const (
+	lowRemaining = 5
+	lowWait      = 10 * time.Second
+)
 
 func newDiscogsAPI(base, token string) *discogsAPI {
 	gap := 2500 * time.Millisecond // 24 a minute
@@ -101,7 +113,10 @@ func (d *discogsAPI) get(ctx context.Context, path string, out any) error {
 		if d.token != "" {
 			req.Header.Set("Authorization", "Discogs token="+d.token)
 		}
-		status, body, err := d.do(req)
+		status, body, hdr, err := d.do(req)
+		if err == nil {
+			d.pace(hdr)
+		}
 		transient := err != nil || status >= 500
 		switch {
 		case ctx.Err() != nil:
@@ -114,6 +129,9 @@ func (d *discogsAPI) get(ctx context.Context, path string, out any) error {
 		case err != nil:
 			return err
 		case status == http.StatusTooManyRequests && attempt < 3:
+			d.mu.Lock()
+			d.limited++
+			d.mu.Unlock()
 			if err := sleep(ctx, time.Minute); err != nil {
 				return err
 			}
@@ -130,17 +148,39 @@ func (d *discogsAPI) get(ctx context.Context, path string, out any) error {
 	}
 }
 
-func (d *discogsAPI) do(req *http.Request) (int, []byte, error) {
+func (d *discogsAPI) do(req *http.Request) (int, []byte, http.Header, error) {
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	return resp.StatusCode, body, nil
+	return resp.StatusCode, body, resp.Header, nil
+}
+
+// pace slows down when Discogs' X-Discogs-Ratelimit-Remaining runs low.
+func (d *discogsAPI) pace(h http.Header) {
+	left, err := strconv.Atoi(h.Get("X-Discogs-Ratelimit-Remaining"))
+	if err != nil || left > lowRemaining {
+		return
+	}
+	d.mu.Lock()
+	if at := time.Now().Add(lowWait); d.next.Before(at) {
+		d.next = at
+	}
+	d.mu.Unlock()
+}
+
+// takeLimited returns the 429 answers counted since the last call.
+func (d *discogsAPI) takeLimited() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := d.limited
+	d.limited = 0
+	return n
 }
 
 // API shapes (only the fields the site uses).

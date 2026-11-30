@@ -128,7 +128,7 @@ func (a *App) syncOnce(ctx context.Context, full bool) error {
 		if err := a.store.update(func(d *Data) { d.FullSyncAt = time.Now().UTC() }); err != nil {
 			return err
 		}
-		log.Printf("sync: full refresh of %d releases done in %s, %d covers replaced", n, time.Since(start).Round(time.Second), replaced)
+		log.Printf("sync: full refresh of %d releases done in %s, %d covers replaced, %d rate-limit waits", n, time.Since(start).Round(time.Second), replaced, a.discogs.takeLimited())
 	} else if n > 0 {
 		log.Printf("sync: read details for %d releases in %s", n, time.Since(start).Round(time.Second))
 	}

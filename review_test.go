@@ -299,3 +299,24 @@ func TestAppleLinksRechecked(t *testing.T) {
 		}
 	})
 }
+
+// Discogs' limit belongs to the token: when it reports few requests left
+// (another copy is syncing), the next request waits lowWait.
+func TestPaceByRemaining(t *testing.T) {
+	d := newDiscogsAPI("http://x", "tok")
+	h := http.Header{}
+	h.Set("X-Discogs-Ratelimit-Remaining", "30")
+	d.pace(h)
+	if !d.next.IsZero() {
+		t.Errorf("plenty left, yet next = %v", d.next)
+	}
+	h.Set("X-Discogs-Ratelimit-Remaining", "2")
+	d.pace(h)
+	if w := time.Until(d.next); w < lowWait-time.Second || w > lowWait {
+		t.Errorf("2 left: next request in %v, want about %v", w, lowWait)
+	}
+	d.limited = 3
+	if d.takeLimited() != 3 || d.takeLimited() != 0 {
+		t.Error("takeLimited")
+	}
+}
