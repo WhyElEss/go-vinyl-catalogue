@@ -106,13 +106,40 @@ func appleAlbumURL(id int64) string {
 	return "https://geo.music.apple.com/album/" + strconv.FormatInt(id, 10)
 }
 
-func spotifySearchURL(r *Release) string {
+// spotifySearchURL links a Spotify search for the album. open.spotify.com
+// serves two different players, chosen by the visitor's User-Agent, and they
+// read search addresses differently (measured 2026-12-01):
+//   - web-player (computers, iPad in its default desktop mode) reads
+//     /search/<query>/albums as the query plus the Albums filter; any other
+//     second segment ("results/<query>") shows "Something went wrong";
+//   - mobile-web-player (phones) takes the LAST segment as the query, so
+//     /search/<query>/albums searched for the word "albums" on every record,
+//     and /search/<query> alone shows an empty search; its own address for a
+//     typed query is /search/results/<query>.
+//
+// No address works in both, so the card picks the one the visitor's player
+// understands (spotifyMobile).
+func spotifySearchURL(r *Release, mobile bool) string {
 	q := r.Title
 	if !r.compilation() && len(r.Artists) > 0 {
 		q = r.Artists[0].Name + " " + r.Title
 	}
-	q = strings.Join(strings.Fields(q), " ")
-	return "https://open.spotify.com/search/" + url.PathEscape(q) + "/albums"
+	q = url.PathEscape(strings.Join(strings.Fields(q), " "))
+	if mobile {
+		return "https://open.spotify.com/search/results/" + q
+	}
+	return "https://open.spotify.com/search/" + q + "/albums"
+}
+
+// spotifyMobile tells whether open.spotify.com gives this User-Agent its
+// mobile player. Measured 2026-12-01 by fetching a search page with each
+// User-Agent: "Mobile" in it → mobile-web-player (iPhone Safari and Chrome,
+// iPod, Android phones, Firefox Android); without it → web-player (Mac,
+// Windows, iPad's default desktop User-Agent). iPads and Android tablets that
+// send a tablet User-Agent get Spotify's error page with any address; they
+// get the desktop form here.
+func spotifyMobile(ua string) bool {
+	return strings.Contains(ua, "Mobile") && !strings.Contains(ua, "iPad")
 }
 
 // ---------- API client ----------

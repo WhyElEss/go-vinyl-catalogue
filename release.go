@@ -86,7 +86,7 @@ func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
 		a.store.view(func(d *Data) {
 			if rel := findRelease(d, key); rel != nil {
 				found = true
-				v = a.makeReleaseView(d, rel)
+				v = a.makeReleaseView(d, rel, spotifyMobile(r.UserAgent()))
 			}
 		})
 	}
@@ -95,6 +95,8 @@ func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, (&url.URL{Path: v.Path}).EscapedPath(), http.StatusMovedPermanently)
 		return
 	}
+	// The Spotify link depends on the visitor's User-Agent (spotifyMobile).
+	w.Header().Add("Vary", "User-Agent")
 	b := a.base(r)
 	if !found {
 		a.render(w, http.StatusNotFound, "message", "layout", messagePage{base: b, Text: t("not_found")})
@@ -134,7 +136,7 @@ func (a *App) handleRelease(w http.ResponseWriter, r *http.Request) {
 	a.render(w, http.StatusOK, "release", "layout", p)
 }
 
-func (a *App) makeReleaseView(d *Data, r *Release) releaseView {
+func (a *App) makeReleaseView(d *Data, r *Release, mobile bool) releaseView {
 	v := releaseView{
 		Instance:     r.Instance,
 		ID:           r.ID,
@@ -147,7 +149,7 @@ func (a *App) makeReleaseView(d *Data, r *Release) releaseView {
 		Tags:         r.tags(),
 		Formats:      r.formatLines(),
 		DiscogsURL:   "https://www.discogs.com/release/" + strconv.FormatInt(r.ID, 10),
-		SpotifyURL:   spotifySearchURL(r),
+		SpotifyURL:   spotifySearchURL(r, mobile),
 	}
 	if m := d.Apple[r.ID]; m.linked() {
 		v.AppleURL = appleAlbumURL(m.Album)

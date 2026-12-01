@@ -60,12 +60,37 @@ func TestAppleTextRules(t *testing.T) {
 		t.Error("scriptOf")
 	}
 	r := &Release{Title: "Low End Love Songs", Artists: []Artist{{Name: "Pale Jay", ID: 1}}}
-	if got := spotifySearchURL(r); got != "https://open.spotify.com/search/Pale%20Jay%20Low%20End%20Love%20Songs/albums" {
+	if got := spotifySearchURL(r, false); got != "https://open.spotify.com/search/Pale%20Jay%20Low%20End%20Love%20Songs/albums" {
 		t.Errorf("spotify = %s", got)
 	}
+	if got := spotifySearchURL(r, true); got != "https://open.spotify.com/search/results/Pale%20Jay%20Low%20End%20Love%20Songs" {
+		t.Errorf("spotify mobile = %s", got)
+	}
 	r = &Release{Title: "Tower / Power", Artists: []Artist{{Name: "Various", ID: 194}}}
-	if got := spotifySearchURL(r); got != "https://open.spotify.com/search/Tower%20%2F%20Power/albums" {
+	if got := spotifySearchURL(r, false); got != "https://open.spotify.com/search/Tower%20%2F%20Power/albums" {
 		t.Errorf("spotify compilation = %s", got)
+	}
+}
+
+// TestSpotifyMobile follows which player open.spotify.com gave each
+// User-Agent when fetched on 2026-12-01.
+func TestSpotifyMobile(t *testing.T) {
+	for _, c := range []struct {
+		ua     string
+		mobile bool
+	}{
+		{"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1", true},
+		{"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1", true},
+		{"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", true},
+		{"Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", true},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Safari/605.1.15", false},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", false},
+		{"Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1", false},
+		{"", false},
+	} {
+		if got := spotifyMobile(c.ua); got != c.mobile {
+			t.Errorf("spotifyMobile(%q) = %v, want %v", c.ua, got, c.mobile)
+		}
 	}
 }
 
@@ -157,6 +182,20 @@ func TestMatchApple(t *testing.T) {
 	}
 	if n := strings.Count(body, `<svg class="icon"`); n != 3 {
 		t.Errorf("card has %d link icons, want 3 (Discogs, Apple Music, Spotify)", n)
+	}
+	// A phone gets the address Spotify's mobile player reads; both forms of the card vary by User-Agent.
+	iphone := "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
+	for _, path := range []string{"/release/102/x?part=1", "/release/102/x"} {
+		res := get(t, a.routes(), path, "User-Agent", iphone)
+		if res.Code == http.StatusMovedPermanently {
+			res = get(t, a.routes(), res.Header().Get("Location"), "User-Agent", iphone)
+		}
+		if !strings.Contains(res.Body.String(), `href="https://open.spotify.com/search/results/Bee%20Gees%20Main%20Course"`) {
+			t.Errorf("%s on a phone has no mobile Spotify link:\n%s", path, res.Body.String())
+		}
+		if !strings.Contains(res.Header().Get("Vary"), "User-Agent") {
+			t.Errorf("%s: Vary = %q, want User-Agent", path, res.Header().Get("Vary"))
+		}
 	}
 	n := len(calls)
 	if err := a.matchApple(context.Background(), releases); err != nil {
