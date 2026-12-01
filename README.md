@@ -74,7 +74,7 @@ The collection must be public on Discogs; the site reads it without signing in. 
 
 Custom collection fields (media and sleeve condition, your own notes) are not part of the public API answer and are not shown; with the owner's token only the two fields named **Sort as** and **Apple Music** are read.
 
-As Discogs' API Terms of Use require, every page says "Data provided by Discogs", linked to the Discogs page with that data (the owner's collection on the collection page, the release on a record's page and card), and carries the notice that the site uses Discogs' API but is not affiliated with Discogs.
+As Discogs' API Terms of Use require, every page says "Data provided by Discogs", linked to the Discogs page with that data (the owner's collection on the collection page, the release on a record's page and card).
 
 Covers and data are served from the app itself, so the pages load nothing from other sites (the Content Security Policy allows only the site's own origin).
 

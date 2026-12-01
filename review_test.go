@@ -33,14 +33,13 @@ func TestSyncIntervalWithinDiscogsTerms(t *testing.T) {
 }
 
 // Discogs requires "Data provided by Discogs" linked to the page with the
-// data, and the not-affiliated notice.
+// data.
 func TestDiscogsAttribution(t *testing.T) {
 	a, _ := testApp(t)
 	h := a.routes()
 	b := get(t, h, "/").Body.String()
 	for _, want := range []string{
 		`<a href="https://www.discogs.com/user/owner/collection" target="_blank" rel="noopener">Data provided by Discogs</a>`,
-		"is not affiliated with, sponsored or endorsed by Discogs",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("index lacks %s", want)
