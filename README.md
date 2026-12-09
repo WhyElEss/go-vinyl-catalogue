@@ -81,7 +81,7 @@ Covers and data are served from the app itself, so the pages load nothing from o
 ## Architecture
 
 ```
- visitors ──https──▶ Cloudflare ──tunnel──▶ cloudflared ──http://vinyl:8097──▶ vinyl-catalogue (Go)
+ visitors ──https──▶ Cloudflare ──tunnel──▶ cloudflared ──http://go-vinyl-catalogue:8097──▶ go-vinyl-catalogue (Go)
                                                                                    │
                                         api.discogs.com, i.discogs.com ◀───────────┤
                                                                                    ▼
@@ -112,7 +112,7 @@ Covers and data are served from the app itself, so the pages load nothing from o
 The host keeps only `docker-compose.yml` and `.env`; CI publishes the image as `ghcr.io/whyeless/go-vinyl-catalogue:<7-character commit>` for linux/arm64 and linux/amd64.
 
 ```bash
-mkdir ~/vinyl && cd ~/vinyl
+mkdir ~/go-vinyl-catalogue && cd ~/go-vinyl-catalogue
 # put docker-compose.yml from this repository here, then:
 cp .env.example .env   # or write it by hand; see Configuration
 chmod 600 .env
@@ -125,7 +125,7 @@ Update: set `VINYL_TAG` in `.env` to the new commit, then `docker compose pull &
 
 ### Public hostname (Cloudflare Tunnel)
 
-The tunnel runs as a separate Compose project, `~/cloudflared-<name>`, with `TUNNEL_TOKEN` in its own `.env` (mode 600). It joins `vinyl_net` and reaches the app as `http://vinyl:8097`, so the host port is not needed for it:
+The tunnel runs as a separate Compose project, `~/cloudflared-<name>`, with `TUNNEL_TOKEN` in its own `.env` (mode 600). It joins `go-vinyl-catalogue_net` and reaches the app as `http://go-vinyl-catalogue:8097`, so the host port is not needed for it:
 
 ```yaml
 services:
@@ -137,14 +137,28 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     networks:
-      - vinyl_net
+      - go-vinyl-catalogue_net
 
 networks:
-  vinyl_net:
+  go-vinyl-catalogue_net:
     external: true
 ```
 
-In Cloudflare: **Networking → Tunnels → Create a tunnel**, copy the token, then **Routes → Add route → Published application** with the service URL `http://vinyl:8097`. Set `BASE_URL` in the app's `.env` to the public origin.
+In Cloudflare: **Networking → Tunnels → Create a tunnel**, copy the token, then **Routes → Add route → Published application** with the service URL `http://go-vinyl-catalogue:8097`. Set `BASE_URL` in the app's `.env` to the public origin.
+
+### Moving from the `vinyl` names
+
+Until December 2026 the compose project, container, volume and network were all called `vinyl`. They are `go-vinyl-catalogue` now, and the data volume is `go-vinyl-catalogue_data`. The new file does not use the old `vinyl_data`; copy it once so the covers are not fetched again, with the old files still in place:
+
+```bash
+docker compose down                       # the old project, still named vinyl
+docker volume create go-vinyl-catalogue_data
+docker run --rm -v vinyl_data:/from:ro -v go-vinyl-catalogue_data:/to alpine cp -a /from/. /to/
+# put the new docker-compose.yml here, then:
+docker compose pull && docker compose up -d
+```
+
+A tunnel container joined to `vinyl_net` has to join `go-vinyl-catalogue_net` instead, and its route's service URL becomes `http://go-vinyl-catalogue:8097`.
 
 ### A second copy elsewhere
 

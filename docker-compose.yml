@@ -1,12 +1,12 @@
 # Lives on the host next to .env. CI publishes every commit on main as
 # ghcr.io/whyeless/go-vinyl-catalogue:<7-char commit>; VINYL_TAG in .env picks one.
 # To update: set VINYL_TAG, then docker compose pull && docker compose up -d
-name: vinyl
+name: go-vinyl-catalogue
 
 services:
-  vinyl:
+  go-vinyl-catalogue:
     image: ghcr.io/whyeless/go-vinyl-catalogue:${VINYL_TAG:?set VINYL_TAG in .env}
-    container_name: vinyl
+    container_name: go-vinyl-catalogue
     restart: unless-stopped
     # format: raw — the Discogs token is read literally, never interpolated.
     env_file:
@@ -29,8 +29,8 @@ services:
 
 volumes:
   data:
-    name: vinyl_data
+    name: go-vinyl-catalogue_data
 
 networks:
   net:
-    name: vinyl_net
+    name: go-vinyl-catalogue_net
